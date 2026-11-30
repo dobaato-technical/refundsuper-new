@@ -117,7 +117,7 @@ export default function LandingClient() {
   return (
     <div className="bg-[#F2F2F2] min-h-screen text-[#014E87]">
       <SEO jsonLd={HERO_JSONLD} />
-      <Header onCtaClick={scrollToEstimator} />
+      <Header />
       <RefBanner />
 
       {/* HERO */}

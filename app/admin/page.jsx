@@ -459,9 +459,9 @@ function AdminDashboardInner() {
                         <div>{l.email}</div>
                         <div className="text-xs">{l.whatsapp_number}</div>
                       </td>
-                      <td className="px-5 py-4 text-[#475569]">{VISA_LABEL[l.visa_type] || l.visa_type}</td>
+                      <td className="px-5 py-4 text-[#475569]">{VISA_LABEL[l.visa_type] || l.visa_type || "—"}</td>
                       <td className="px-5 py-4 text-right font-display font-medium text-[#014E87]">
-                        {formatAUD(l.estimated_refund)}
+                        {l.source === "enquiry_form" ? <span className="text-xs font-sans text-[#475569]">Enquiry</span> : formatAUD(l.estimated_refund)}
                       </td>
                       <td className="px-5 py-4">
                         <Badge variant="outline" className={`border ${statusBadgeClass(l.status)}`}>
@@ -511,13 +511,17 @@ function AdminDashboardInner() {
             <div className="space-y-4 text-sm">
               <Row label="Email" value={selected.email} />
               <Row label="WhatsApp" value={selected.whatsapp_number} />
-              <Row label="Visa type" value={VISA_LABEL[selected.visa_type] || selected.visa_type} />
-              <Row label="Input mode" value={selected.input_mode === "balance" ? "Exact balance" : "Earnings slider"} />
+              <Row label="Source" value={selected.source === "enquiry_form" ? "Enquiry form" : "Estimator"} />
+              <Row label="Visa type" value={VISA_LABEL[selected.visa_type] || selected.visa_type || "—"} />
+              {selected.source !== "enquiry_form" && <Row label="Input mode" value={selected.input_mode === "balance" ? "Exact balance" : "Earnings slider"} />}
               {selected.super_balance != null && <Row label="Super balance" value={formatAUD(selected.super_balance)} />}
               {selected.gross_earnings != null && <Row label="Gross earnings" value={formatAUD(selected.gross_earnings)} />}
-              <Row label="Estimated refund" value={<span className="font-display text-xl text-[#014E87]">{formatAUD(selected.estimated_refund)}</span>} />
+              {selected.source !== "enquiry_form" && <Row label="Estimated refund" value={<span className="font-display text-xl text-[#014E87]">{formatAUD(selected.estimated_refund)}</span>} />}
               <Row label="Super fund" value={selected.super_fund_name || "—"} />
               <Row label="Date left AU" value={selected.date_left_australia || "—"} />
+              {Object.entries(selected.enquiry || {}).map(([k, v]) => (
+                <Row key={k} label={k[0].toUpperCase() + k.slice(1).replace(/_/g, " ")} value={String(v ?? "—").replace(/_/g, " ")} />
+              ))}
               {selected.referral_code && (
                 <Row
                   label="Referral code"

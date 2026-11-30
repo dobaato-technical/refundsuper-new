@@ -23,6 +23,7 @@ export default async function sitemap() {
   const entries = [
     { url: `${base}/`, changeFrequency: "weekly", priority: 1.0 },
     { url: `${base}/blog`, changeFrequency: "weekly", priority: 0.9 },
+    { url: `${base}/enquiry`, changeFrequency: "monthly", priority: 0.8 },
   ];
   for (const p of posts) {
     entries.push({

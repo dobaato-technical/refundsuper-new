@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter, usePathname } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,24 +15,10 @@ const NAV_LINKS = [
   { href: "/admin/login", key: "nav.admin", testId: "nav-admin" },
 ];
 
-export default function Header({ onCtaClick }) {
+export default function Header() {
   const { t } = useTranslation();
-  const router = useRouter();
-  const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const handleCta = () => {
-    if (onCtaClick) {
-      onCtaClick();
-      return;
-    }
-    if (pathname === "/") {
-      const el = document.getElementById("estimator");
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-    } else {
-      router.push("/#estimator");
-    }
-  };
   return (
     <header
       data-testid="site-header"
@@ -62,13 +47,15 @@ export default function Header({ onCtaClick }) {
         <div className="flex items-center gap-2 shrink-0">
           <LanguageSwitcher />
           <Button
+            asChild
             data-testid="header-cta"
-            onClick={handleCta}
             size="sm"
             className="bg-[#014E87] hover:bg-[#013A66] text-white shadow-[0_4px_14px_0_rgba(1,78,135,0.28)] rounded-lg font-semibold hover:-translate-y-0.5 transition-all h-10 px-3 sm:h-11 sm:px-5 text-xs sm:text-sm whitespace-nowrap"
           >
-            <span className="sm:hidden">{t("nav.cta_short")}</span>
-            <span className="hidden sm:inline">{t("nav.cta")}</span>
+            <Link href="/enquiry">
+              <span className="sm:hidden">{t("nav.cta_short")}</span>
+              <span className="hidden sm:inline">{t("nav.cta")}</span>
+            </Link>
           </Button>
           <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
             <SheetTrigger asChild>

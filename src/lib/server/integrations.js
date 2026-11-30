@@ -55,9 +55,12 @@ export async function sendWhatsapp(lead) {
   try {
     const client = getTwilioClient();
     const body =
-      `Hi ${lead.first_name}, this is refundmysuper. We've received your estimate ` +
-      `of $${Math.round(lead.estimated_refund).toLocaleString()}. Our team will contact you shortly to ` +
-      `fast-track your DASP refund. Reply STOP to opt-out.`;
+      lead.source === "enquiry_form"
+        ? `Hi ${lead.first_name}, this is refundmysuper. Thank you for your enquiry — our team has received ` +
+          `your details and will contact you to discuss your circumstances and the next steps. Reply STOP to opt-out.`
+        : `Hi ${lead.first_name}, this is refundmysuper. We've received your estimate ` +
+          `of $${Math.round(lead.estimated_refund).toLocaleString()}. Our team will contact you shortly to ` +
+          `fast-track your DASP refund. Reply STOP to opt-out.`;
     const msg = await client.messages.create({
       body,
       from: whatsappAddress(process.env.TWILIO_WHATSAPP_FROM),
@@ -80,8 +83,27 @@ export async function sendLeadEmails(lead) {
     .map((e) => e.trim())
     .filter(Boolean);
 
+  const isEnquiry = lead.source === "enquiry_form";
   const sends = [
-    sendMail({
+    isEnquiry
+      ? sendMail({
+          to: lead.email,
+          subject: "We've received your Australian super refund enquiry",
+          html: renderEmail({
+            preheader: "Our team will contact you to discuss your circumstances and the next steps.",
+            bodyHtml: `
+          <h1 style="margin:0 0 14px;font-family:Arial,Helvetica,sans-serif;font-size:24px;font-weight:700;color:${BRAND.navy};">
+            Thank you for your enquiry, ${escapeHtml(lead.first_name)}.
+          </h1>
+          <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:${BRAND.muted};">
+            Our team has received your details and will contact you to discuss your circumstances and the next steps.
+            Eligibility is subject to assessment and the relevant Australian requirements.
+          </p>
+          <p style="margin:20px 0 0;font-size:14px;color:${BRAND.ink};">– The refundmysuper Team</p>
+        `,
+          }),
+        })
+      : sendMail({
       to: lead.email,
       subject: `Your refundmysuper Australian Super refund estimate: ${fmtAUD(lead.estimated_refund)}`,
       html: renderEmail({
@@ -145,20 +167,26 @@ export async function sendLeadEmails(lead) {
       ["Name", escapeHtml(lead.first_name)],
       ["Email", `<a href="mailto:${escapeHtml(lead.email)}" style="color:${BRAND.navy};">${escapeHtml(lead.email)}</a>`],
       ["WhatsApp", escapeHtml(lead.whatsapp_number)],
-      ["Visa", escapeHtml(VISA_LABEL[lead.visa_type] || lead.visa_type)],
-      ["Estimated refund", `<strong>${fmtAUD(lead.estimated_refund)}</strong>`],
+      ["Visa", escapeHtml(VISA_LABEL[lead.visa_type] || lead.visa_type || "Not sure")],
+      ["Estimated refund", isEnquiry ? "N/A (enquiry form)" : `<strong>${fmtAUD(lead.estimated_refund)}</strong>`],
       ["Super fund", escapeHtml(lead.super_fund_name || "N/A")],
       ["Departure date", escapeHtml(lead.date_left_australia || "N/A")],
+      // Enquiry form answers, e.g. "previously_claimed" -> "Previously claimed".
+      ...Object.entries(lead.enquiry || {}).map(([k, v]) => [
+        escapeHtml(k[0].toUpperCase() + k.slice(1).replace(/_/g, " ")),
+        escapeHtml(String(v ?? "—").replace(/_/g, " ")),
+      ]),
     ];
+    const summary = isEnquiry ? "enquiry form" : `${fmtAUD(lead.estimated_refund)} estimated refund`;
     sends.push(
       sendMail({
         to: adminRecipients,
-        subject: `New refundmysuper lead: ${lead.first_name} (${fmtAUD(lead.estimated_refund)})`,
+        subject: `New refundmysuper lead: ${lead.first_name} (${isEnquiry ? "enquiry form" : fmtAUD(lead.estimated_refund)})`,
         html: renderEmail({
-          preheader: `New lead: ${lead.first_name} — ${fmtAUD(lead.estimated_refund)} estimated refund.`,
+          preheader: `New lead: ${lead.first_name} — ${summary}.`,
           bodyHtml: `
             <h1 style="margin:0 0 4px;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:${BRAND.navy};">New lead captured</h1>
-            <p style="margin:0 0 22px;font-size:14px;color:${BRAND.muted};">A visitor just completed a refund estimate.</p>
+            <p style="margin:0 0 22px;font-size:14px;color:${BRAND.muted};">A visitor just ${isEnquiry ? "submitted the enquiry form" : "completed a refund estimate"}.</p>
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${BRAND.border};border-radius:12px;overflow:hidden;margin-bottom:24px;">
               ${rows
                 .map(

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/requireAdmin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import { attachEnquiries } from "@/lib/server/enquiryStore";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export async function GET() {
     .limit(5000);
   if (error) return NextResponse.json({ detail: "Export failed" }, { status: 500 });
 
-  const docs = data || [];
+  const docs = await attachEnquiries(supabase, data);
   let csv;
   if (docs.length) {
     const fields = Object.keys(docs[0]);

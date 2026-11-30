@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/requireAdmin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import { attachEnquiries } from "@/lib/server/enquiryStore";
 
 export const dynamic = "force-dynamic";
 
@@ -26,5 +27,6 @@ export async function GET(req) {
   }
   const { data, error } = await query;
   if (error) return NextResponse.json({ detail: "Failed to list leads" }, { status: 500 });
-  return NextResponse.json({ leads: data || [], count: (data || []).length });
+  const leads = await attachEnquiries(supabase, data);
+  return NextResponse.json({ leads, count: leads.length });
 }

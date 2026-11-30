@@ -6,6 +6,8 @@ import { computeRefund } from "@/lib/server/calculator";
 import { newUniqueReferralCode } from "@/lib/server/referrals";
 import { checkAndRecordRateLimit, getClientIp } from "@/lib/server/rateLimit";
 import { dispatchLeadIntegrations } from "@/lib/server/integrations";
+import { validateEnquiry } from "@/lib/server/enquiry";
+import { saveEnquiry } from "@/lib/server/enquiryStore";
 
 export const dynamic = "force-dynamic";
 // Safety margin for the after() dispatch (WhatsApp/email/webhook) below —
@@ -69,27 +71,8 @@ function parseRateLimit(spec) {
   return { count, windowMinutes };
 }
 
-export async function POST(req) {
-  const ip = getClientIp(req);
-  const { count: limit, windowMinutes } = parseRateLimit(process.env.LEAD_RATE_LIMIT || "5/hour");
-  const allowed = await checkAndRecordRateLimit(`leads:${ip}`, limit, windowMinutes);
-  if (!allowed) {
-    return NextResponse.json(
-      { detail: `Too many submissions. Please try again later (${process.env.LEAD_RATE_LIMIT || "5/hour"}).` },
-      { status: 429 }
-    );
-  }
-
-  const recaptchaError = await verifyRecaptcha(req);
-  if (recaptchaError) return recaptchaError;
-
-  let body;
-  try {
-    body = await req.json();
-  } catch (e) {
-    return NextResponse.json({ detail: "Invalid JSON body" }, { status: 400 });
-  }
-
+// Validates the estimator payload; returns the leads columns or a 422 response.
+async function estimatorFields(body) {
   const {
     visa_type,
     input_mode,
@@ -101,11 +84,7 @@ export async function POST(req) {
     whatsapp_number,
     super_fund_name,
     date_left_australia,
-    referred_by_code,
-    utm_source,
-    utm_medium,
-    utm_campaign,
-  } = body || {};
+  } = body;
 
   if (!VISA_TYPES.includes(visa_type)) {
     return NextResponse.json({ detail: "visa_type must be one of working_holiday, other_temp" }, { status: 422 });
@@ -133,6 +112,45 @@ export async function POST(req) {
     );
   }
   const normalizedWhatsapp = parsedPhone.format("E.164");
+
+  const calc = computeRefund(visa_type, input_mode, super_balance, gross_earnings);
+  return {
+    visa_type,
+    input_mode,
+    super_balance: super_balance ?? null,
+    gross_earnings: gross_earnings ?? null,
+    estimated_refund: calc.estimated_refund,
+    first_name,
+    email,
+    whatsapp_number: normalizedWhatsapp,
+    super_fund_name: super_fund_name || null,
+    date_left_australia: date_left_australia || null,
+    referral_code: await newUniqueReferralCode(),
+  };
+}
+
+export async function POST(req) {
+  const ip = getClientIp(req);
+  const { count: limit, windowMinutes } = parseRateLimit(process.env.LEAD_RATE_LIMIT || "5/hour");
+  const allowed = await checkAndRecordRateLimit(`leads:${ip}`, limit, windowMinutes);
+  if (!allowed) {
+    return NextResponse.json(
+      { detail: `Too many submissions. Please try again later (${process.env.LEAD_RATE_LIMIT || "5/hour"}).` },
+      { status: 429 }
+    );
+  }
+
+  const recaptchaError = await verifyRecaptcha(req);
+  if (recaptchaError) return recaptchaError;
+
+  let body;
+  try {
+    body = await req.json();
+  } catch (e) {
+    return NextResponse.json({ detail: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const { referred_by_code, utm_source, utm_medium, utm_campaign } = body || {};
   if (referred_by_code != null && String(referred_by_code).length > 32) {
     return NextResponse.json({ detail: "referred_by_code must be at most 32 characters" }, { status: 422 });
   }
@@ -146,9 +164,21 @@ export async function POST(req) {
     return NextResponse.json({ detail: "utm_campaign must be at most 120 characters" }, { status: 422 });
   }
 
-  const calc = computeRefund(visa_type, input_mode, super_balance, gross_earnings);
   const now = new Date().toISOString();
-  const referralCode = await newUniqueReferralCode();
+  let fields;
+  let enquiry = null;
+  if (body?.source === "enquiry_form") {
+    // Shareable /enquiry form. The leads table still requires the estimator columns, so fill them
+    // with neutral placeholders; the full answers are stored via enquiryStore (see shortcut note there).
+    const result = validateEnquiry(body);
+    if (result.error) return NextResponse.json({ detail: result.error }, { status: 422 });
+    ({ enquiry, ...fields } = result.fields);
+    fields = { ...fields, visa_type: fields.visa_type || "other_temp", input_mode: "balance", estimated_refund: 0 };
+  } else {
+    const fieldsOrError = await estimatorFields(body || {});
+    if (fieldsOrError instanceof NextResponse) return fieldsOrError;
+    fields = fieldsOrError;
+  }
 
   const supabase = getSupabaseAdmin();
   let referredByLeadId = null;
@@ -165,20 +195,10 @@ export async function POST(req) {
 
   const doc = {
     id: randomUUID(),
-    visa_type,
-    input_mode,
-    super_balance: super_balance ?? null,
-    gross_earnings: gross_earnings ?? null,
-    estimated_refund: calc.estimated_refund,
-    first_name,
-    email,
-    whatsapp_number: normalizedWhatsapp,
-    super_fund_name: super_fund_name || null,
-    date_left_australia: date_left_australia || null,
+    ...fields,
     status: "new_estimate",
     created_at: now,
     updated_at: now,
-    referral_code: referralCode,
     referred_by_code: referredByCodeUp,
     referred_by_lead_id: referredByLeadId,
     utm_source: utm_source || null,
@@ -190,6 +210,12 @@ export async function POST(req) {
   if (insertError) {
     console.error("Lead insert failed:", insertError);
     return NextResponse.json({ detail: "Failed to create lead" }, { status: 500 });
+  }
+  if (enquiry) {
+    const { error: enquiryError } = await saveEnquiry(supabase, doc.id, enquiry);
+    // The lead row is already saved; keep it and still send notifications (the admin email lists the answers).
+    if (enquiryError) console.error(`Enquiry answers not saved for lead ${doc.id}:`, enquiryError, enquiry);
+    Object.assign(doc, { source: "enquiry_form", enquiry });
   }
 
   // Run after the response is sent — a live SMTP provider can take 10s+ per
